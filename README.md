@@ -3,6 +3,12 @@
 Phase 1 prototype: a camera watches the tables, and guests, waiters and managers
 see the result live. Independent project, no Docker, everything stays in this folder.
 
+![Manager screen with simulated data](docs/manager.png)
+
+<img src="docs/waiter.png" alt="Waiter screen on a phone" width="300">
+
+The screenshots show simulated guests.
+
 ## Start it
 
 Needs Python 3.10 or newer.
