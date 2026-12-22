@@ -1,9 +1,11 @@
 # DineFlow AI
 
-Phase 1 prototype: a camera watches the tables, and guests, waiters and managers
-see the result live. Independent project, no Docker, everything stays in this folder.
+Working prototype, phases 1 and 2: a camera watches the tables, guests order from a QR
+page, and waiters, the kitchen and managers see everything live. Independent project, no Docker, everything stays in this folder.
 
 ![Manager screen with simulated data](docs/manager.png)
+
+![Kitchen screen with simulated data](docs/kitchen.png)
 
 <img src="docs/waiter.png" alt="Waiter screen on a phone" width="300">
 
@@ -26,7 +28,13 @@ In a second terminal, play a busy evening without a camera:
 .venv/bin/python demo/simulate.py --staff
 ```
 
-Leave out `--staff` to do the cleaning, seating and answering yourself.
+Leave out `--staff` to do the kitchen, cleaning, seating and answering yourself.
+
+To show late dishes without waiting, start with `MINUTE_S=6 ./start.sh`: dish deadlines then
+run ten times faster.
+
+To try ordering, open `/manager`, choose a ready table, press "Seat guests", then "Order for this
+table". Follow the order through `/waiter` and `/kitchen` to the bill.
 
 ## Connect a camera
 
@@ -63,14 +71,14 @@ The model weights (6 MB) download on the first run.
 
 ```
 camera -> vision/  -> POST /api/vision/events -> backend/ -> WebSocket -> frontend/
-          pose model                             rules,                   customer, waiter,
-          + tracker                              SQLite                   manager screens
+          pose model                             rules,                   guest, waiter, kitchen,
+          + tracker                              SQLite                   and manager screens
 ```
 
 | Folder | Contents |
 |---|---|
 | `vision/` | YOLO11 Pose, ByteTrack, table zones, occupancy and hand-raise rules |
-| `backend/` | FastAPI. `service.py` has the restaurant rules, `waits.py` the wait estimates, `config.py` every threshold |
+| `backend/` | FastAPI. `service.py` has the restaurant, order and bill rules, `waits.py` the wait estimates, `config.py` every threshold |
 | `frontend/` | React, TypeScript and Tailwind |
 | `demo/` | Simulator that sends the same events as the camera |
 
@@ -78,6 +86,13 @@ Rules worth knowing:
 
 - Only staff can mark a table ready. The camera can start and end a visit.
 - An unanswered request goes to a backup waiter after 60 seconds and to the manager after 180.
+- Nothing is cooked or charged until a waiter confirms the order.
+- Every dish has its own deadline. A late dish alerts its waiter at once, again after 2 minutes, and the
+  manager after 5. The alert closes only when the dish is delivered or cancelled.
+- Bills come only from confirmed orders. The camera never adds a charge, and never closes a table that owes money.
+- Payments are recorded, not processed: staff take the money and note how it was paid.
+- The sample menu, prices and the 5% tax are examples. Edit `MENU` in `backend/app/db.py` before the first start,
+  and set `TAX_PERCENT` to your rate.
 - Wait times use typical stage lengths from `config.py`. These are guesses until real visits are recorded.
 - No faces are recognised and no video is stored. The camera sends only counts and requests.
 

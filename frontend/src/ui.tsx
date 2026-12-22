@@ -1,5 +1,6 @@
 import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { BillPanel } from "./BillPanel";
 import { api, type AlertKind, type Snapshot, type Table, type TableStatus } from "./api";
 
 export const STATUS: Record<TableStatus, { name: string; tile: string; text: string }> = {
@@ -16,7 +17,23 @@ export const ALERT_NAME: Record<AlertKind, string> = {
   assistance: "Guest asked for help",
   water: "Water requested",
   bill: "Bill requested",
+  new_order: "New order",
+  order_delay: "Dish is late",
+  check_table: "Looks empty, bill still open",
 };
+
+export const rupees = (paise: number) =>
+  (paise / 100).toLocaleString("en-IN", {
+    style: "currency",
+    currency: "INR",
+    minimumFractionDigits: paise % 100 ? 2 : 0,
+  });
+
+/** "in 4 min" or "2 min late" for a deadline. */
+export function due(at: string, now: string) {
+  const late = Date.parse(now) > Date.parse(at);
+  return late ? `${elapsed(at, now)} late` : `in ${elapsed(now, at)}`;
+}
 
 export function elapsed(from: string, to: string) {
   const s = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
@@ -177,6 +194,12 @@ function TableControls({ table }: { table: Table }) {
         ))}
       </div>
       <ErrorNote>{error}</ErrorNote>
+      {table.session_id && <BillPanel key={table.session_id} session={table.session_id} />}
+      {table.session_id && (
+        <a href={`/t/${table.code}`} target="_blank" className="inline-block py-2 text-sm font-semibold text-mint">
+          Order for this table
+        </a>
+      )}
     </section>
   );
 }

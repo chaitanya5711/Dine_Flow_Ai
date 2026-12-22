@@ -1,7 +1,7 @@
 """Plays a busy evening against a running backend, with no camera needed.
 
 It sends the same events the vision service sends, plus guests joining the
-queue. Staff work (cleaning, answering requests) is left to you, with --staff
+queue and ordering. Staff work (kitchen, cleaning, answering requests) is left to you, with --staff
 it is played too. Uses only the Python standard library.
 """
 import argparse
@@ -31,6 +31,15 @@ def call(base, method, path, body=None):
             raise
 
 
+def pay(base, session_id, rng):
+    """Records the payment for a finished visit. False when nothing is owed."""
+    bill = call(base, "GET", f"/bills/{session_id}")
+    if bill["paid"] or not bill["lines"]:
+        return False
+    call(base, "POST", f"/bills/{session_id}/pay", {"method": rng.choice(["upi", "card", "cash"]), "total": bill["total"]})
+    return True
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument("--backend", default="http://127.0.0.1:8420")
@@ -41,6 +50,8 @@ def main():
     args = a.parse_args()
     rng = random.Random(args.seed)
     step = 0
+    menu = [m for m in call(args.backend, "GET", "/menu") if m["available"]]
+    ordered = set()  # visits that already have an order
 
     def see(*events):
         call(args.backend, "POST", "/vision/events", {"camera": "simulated-camera", "events": list(events)})
@@ -62,8 +73,20 @@ def main():
         if busy:
             t = rng.choice(busy)
             i = STAGES.index(t["status"])
-            if i < 3:
+            open_dishes = [d for d in state["dishes"] if d["table"] == t["label"]]
+            if t["session_id"] not in ordered:
+                ordered.add(t["session_id"])
+                picks = rng.sample(menu, rng.randint(1, 3))
+                call(args.backend, "POST", f"/t/{t['code']}/orders", {
+                    "client_key": f"sim-{rng.getrandbits(64):x}",
+                    "items": [{"menu_id": m["id"], "qty": rng.randint(1, 2)} for m in picks],
+                })
+            elif open_dishes or t["status"] == "ordering":
+                pass  # still waiting for food
+            elif i < 3:
                 call(args.backend, "POST", f"/tables/{t['id']}/status", {"status": STAGES[i + 1]})
+            elif args.staff and pay(args.backend, t["session_id"], rng):
+                pass
             elif t["people"]:
                 see({"type": "occupancy", "table": t["label"], "people": 0})
             else:
@@ -72,7 +95,13 @@ def main():
                 t = rng.choice(busy)
                 see({"type": "hand_raise", "table": t["label"], "confidence": round(rng.uniform(0.6, 0.95), 2)})
         if args.staff:
-            for alert in state["alerts"][:1]:
+            for d in state["dishes"]:
+                if d["status"] == "placed":
+                    call(args.backend, "POST", f"/orders/{d['order_id']}/confirm")
+                elif rng.random() < 0.25:
+                    following = {"queued": "preparing", "preparing": "ready", "ready": "delivered"}[d["status"]]
+                    call(args.backend, "POST", f"/dishes/{d['id']}/{following}")
+            for alert in [a for a in state["alerts"] if a["kind"] not in ("new_order", "order_delay")][:1]:
                 action = "acknowledge" if alert["status"] == "open" else rng.choice(["resolve"] * 5 + ["false_alarm"])
                 call(args.backend, "POST", f"/alerts/{alert['id']}/{action}")
             for t in tables:

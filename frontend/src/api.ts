@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 export type TableStatus = "ready" | "ordering" | "dining" | "finishing" | "billing" | "cleaning";
-export type AlertKind = "hand_raise" | "assistance" | "water" | "bill";
+export type AlertKind = "hand_raise" | "assistance" | "water" | "bill" | "new_order" | "order_delay" | "check_table";
 
 export interface Table {
   id: number;
@@ -14,6 +14,7 @@ export interface Table {
   people: number;
   free_in: number;
   held_for: string | null;
+  session_id: number | null;
 }
 
 export interface QueueStatus {
@@ -32,13 +33,53 @@ export interface ServiceAlert {
   id: number;
   table: string;
   kind: AlertKind;
-  source: "camera" | "customer";
+  source: "camera" | "customer" | "system";
   priority: "high" | "normal";
   status: "open" | "acknowledged";
   waiter_id: number | null;
   escalation: 0 | 1 | 2;
   confidence: number | null;
   created_at: string;
+}
+
+export type DishStatus = "placed" | "queued" | "preparing" | "ready" | "delivered" | "cancelled";
+
+export interface Dish {
+  id: number;
+  name: string;
+  qty: number;
+  note: string;
+  status: DishStatus;
+  target_min: number;
+  due_at: string | null;
+  revised_due_at: string | null;
+}
+
+export type KitchenDish = Dish & { table: string; order_id: number; alert_id: number | null };
+
+export interface MenuItem {
+  id: number;
+  name: string;
+  category: string;
+  price: number;
+  veg: boolean;
+  target_min: number;
+  available: boolean;
+  pairs_with: string[];
+}
+
+export interface Bill {
+  session_id: number;
+  lines: { id: number; name: string; qty: number; price: number; status: DishStatus }[];
+  subtotal: number;
+  discount_percent: number;
+  discount: number;
+  tax_percent: number;
+  tax: number;
+  total: number;
+  paid: boolean;
+  method: string | null;
+  unserved: number;
 }
 
 export interface Waiter {
@@ -53,6 +94,9 @@ export interface Snapshot {
   tables: Table[];
   queue: (QueueStatus & { token: string; hold_expired: boolean })[];
   alerts: ServiceAlert[];
+  dishes: KitchenDish[];
+  unpaid: { session_id: number; table: string; ended_at: string; total: number }[];
+  due_soon_s: number;
   waiters: Waiter[];
   cameras: { id: string; online: boolean }[];
   metrics: {
@@ -62,6 +106,9 @@ export interface Snapshot {
     avg_visit_min: number | null;
     median_response_s: number | null;
     alerts_today: number;
+    revenue_today: number;
+    dishes_delivered: number;
+    dishes_late: number;
     camera_alerts_judged: number;
     camera_alerts_false: number;
   };

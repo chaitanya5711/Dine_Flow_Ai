@@ -2,6 +2,7 @@
 # Starts DineFlow. No Docker: everything stays inside this folder.
 #   ./start.sh                 this computer only
 #   HOST=0.0.0.0 ./start.sh    also phones on the same Wi-Fi (no staff login yet!)
+#   MINUTE_S=6 ./start.sh      dish deadlines run 10 times faster, to demo delays
 #   PORT=8500 ./start.sh       another port
 set -euo pipefail
 cd "$(dirname "$0")"

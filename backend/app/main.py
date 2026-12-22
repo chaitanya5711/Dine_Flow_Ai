@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session as Db
 from . import service
 from .config import settings
 from .db import SessionLocal, init_db
-from .models import Alert, Camera, DiningTable, QueueEntry, Waiter, now
+from .models import Alert, Camera, DiningTable, MenuItem, Order, OrderItem, QueueEntry, Session, Waiter, now
 
 DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
@@ -51,6 +51,7 @@ async def ticker() -> None:
     while True:
         await asyncio.sleep(2)
         with SessionLocal() as db:
+            service.watch_deadlines(db)
             service.escalate(db)
             db.commit()
         await hub.publish()
@@ -129,13 +130,38 @@ async def leave(token: str, db: DbDep):
 
 @app.get("/api/t/{code}")
 async def table_page(code: str, db: DbDep):
-    table = by_code(db, code)
-    active = db.scalars(
-        select(Alert).where(
-            Alert.table_id == table.id, Alert.source == "customer", Alert.status.in_(service.ACTIVE_ALERT)
-        )
+    return service.guest_view(db, by_code(db, code))
+
+
+@app.get("/api/menu")
+async def menu(db: DbDep):
+    return [
+        {
+            "id": m.id, "name": m.name, "category": m.category, "price": m.price, "veg": m.veg,
+            "target_min": m.target_min, "available": m.available, "pairs_with": m.pairs_with,
+        }
+        for m in db.scalars(select(MenuItem).order_by(MenuItem.id))
+    ]
+
+
+class OrderLine(BaseModel):
+    menu_id: int
+    qty: int = Field(ge=1, le=20)
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+
+
+class NewOrder(BaseModel):
+    client_key: str = Field(min_length=8, max_length=64)
+    items: list[OrderLine] = Field(min_length=1, max_length=30)
+
+
+@app.post("/api/t/{code}/orders", status_code=201)
+async def order(code: str, body: NewOrder, db: DbDep):
+    placed = service.place_order(
+        db, by_code(db, code), body.client_key, [(i.menu_id, i.qty, i.note) for i in body.items]
     )
-    return {"label": table.label, "status": table.status, "requests": {a.kind: a.status for a in active}}
+    await save(db)
+    return {"id": placed.id, "status": placed.status}
 
 
 class Assist(BaseModel):
@@ -148,6 +174,8 @@ async def assist(code: str, body: Assist, db: DbDep):
     if table.status not in service.OCCUPIED:
         raise service.RuleError("This table is not in use yet. Please ask a member of staff.")
     service.raise_alert(db, table, body.kind, "customer")
+    if body.kind == "bill" and table.status != "billing":
+        service.set_table_status(db, table, "billing")
     await save(db)
     return {"ok": True}
 
@@ -188,6 +216,76 @@ async def alert_action(alert_id: int, action: Literal["acknowledge", "resolve", 
     service.update_alert(db, found(db.get(Alert, alert_id)), action)
     await save(db)
     return {"ok": True}
+
+
+@app.post("/api/orders/{order_id}/{action}")
+async def order_action(order_id: int, action: Literal["confirm", "reject"], db: DbDep):
+    service.decide_order(db, found(db.get(Order, order_id)), action == "confirm")
+    await save(db)
+    return {"ok": True}
+
+
+class Eta(BaseModel):
+    minutes: int = Field(ge=1, le=60)
+
+
+@app.post("/api/dishes/{item_id}/eta")
+async def dish_eta(item_id: int, body: Eta, db: DbDep):
+    service.revise_eta(found(db.get(OrderItem, item_id)), body.minutes)
+    await save(db)
+    return {"ok": True}
+
+
+@app.post("/api/dishes/{item_id}/{status}")
+async def dish_status(item_id: int, status: Literal["preparing", "ready", "delivered", "cancelled"], db: DbDep):
+    service.move_item(db, found(db.get(OrderItem, item_id)), status)
+    await save(db)
+    return {"ok": True}
+
+
+class MenuChange(BaseModel):
+    available: bool | None = None
+    target_min: int | None = Field(None, ge=1, le=120)
+
+
+@app.patch("/api/menu/{menu_id}")
+async def menu_change(menu_id: int, body: MenuChange, db: DbDep):
+    dish = found(db.get(MenuItem, menu_id))
+    for key, value in body.model_dump(exclude_none=True).items():
+        setattr(dish, key, value)
+    await save(db)
+    return {"ok": True}
+
+
+@app.get("/api/bills/{session_id}")
+async def bill(session_id: int, db: DbDep):
+    found(db.get(Session, session_id))
+    return service.bill_view(db, session_id)
+
+
+class Discount(BaseModel):
+    percent: int = Field(ge=0, le=100)
+
+
+@app.post("/api/bills/{session_id}/discount")
+async def discount(session_id: int, body: Discount, db: DbDep):
+    found(db.get(Session, session_id))
+    service.set_discount(db, session_id, body.percent)
+    await save(db)
+    return service.bill_view(db, session_id)
+
+
+class Payment(BaseModel):
+    method: Literal["cash", "card", "upi"]
+    total: int = Field(ge=0)  # what the screen showed, so a changed bill is caught
+
+
+@app.post("/api/bills/{session_id}/pay")
+async def pay(session_id: int, body: Payment, db: DbDep):
+    found(db.get(Session, session_id))
+    service.pay_bill(db, session_id, body.method, body.total)
+    await save(db)
+    return service.bill_view(db, session_id)
 
 
 class Availability(BaseModel):

@@ -1,5 +1,6 @@
-import { api, useLive, type Snapshot } from "../api";
-import { Button, ErrorNote, Floor, STATUS, StaffShell, useAction } from "../ui";
+import { BillPanel } from "../BillPanel";
+import { api, useLive, usePoll, type MenuItem, type Snapshot } from "../api";
+import { Button, ErrorNote, Floor, STATUS, StaffShell, elapsed, rupees, useAction } from "../ui";
 import { AlertCard } from "./Waiter";
 
 export default function Manager() {
@@ -9,11 +10,13 @@ export default function Manager() {
   const alerts = [...data.alerts].sort((a, b) => b.escalation - a.escalation || a.id - b.id);
   return (
     <StaffShell title="Manager" online={online} right={<Cameras data={data} />}>
-      <dl className="mb-8 grid grid-cols-2 gap-x-6 gap-y-5 rounded-xl bg-panel p-5 sm:grid-cols-5">
+      <dl className="mb-8 grid grid-cols-2 gap-x-6 gap-y-5 rounded-xl bg-panel p-5 sm:grid-cols-4">
         <Metric name="Tables in use" value={`${m.occupied} of ${m.tables}`} />
         <Metric name="Visits today" value={m.visits_today} />
         <Metric name="Average visit" value={m.avg_visit_min === null ? null : `${m.avg_visit_min} min`} />
         <Metric name="Typical response" value={m.median_response_s === null ? null : `${m.median_response_s} sec`} />
+        <Metric name="Paid today" value={m.revenue_today ? rupees(m.revenue_today) : null} />
+        <Metric name="Dishes served late" value={m.dishes_delivered ? `${m.dishes_late} of ${m.dishes_delivered}` : null} />
         <Metric
           name="Camera false alarms"
           value={m.camera_alerts_judged ? `${m.camera_alerts_false} of ${m.camera_alerts_judged}` : null}
@@ -35,8 +38,22 @@ export default function Manager() {
               <AlertCard key={a.id} alert={a} data={data} />
             ))}
           </section>
+          {data.unpaid.length > 0 && (
+            <section className="space-y-3">
+              <h2 className="text-lg font-bold">Left without paying</h2>
+              {data.unpaid.map((u) => (
+                <div key={u.session_id} className="space-y-3 rounded-xl border border-coral bg-panel p-4">
+                  <p>
+                    <b>{u.table}</b>, {elapsed(u.ended_at, data.server_time)} ago
+                  </p>
+                  <BillPanel session={u.session_id} />
+                </div>
+              ))}
+            </section>
+          )}
           <QueueList data={data} />
           <Staff data={data} />
+          <MenuList />
         </div>
       </div>
     </StaffShell>
@@ -145,6 +162,36 @@ function Staff({ data }: { data: Snapshot }) {
               onClick={() => run(() => api("PATCH", `/waiters/${w.id}`, { available: !w.available }))}
             >
               {w.available ? "Set on break" : "Set available"}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function MenuList() {
+  const { data, refresh } = usePoll<MenuItem[]>("/menu", 15000);
+  const { busy, error, run } = useAction();
+  return (
+    <section className="space-y-3">
+      <h2 className="text-lg font-bold">Menu</h2>
+      <ErrorNote>{error}</ErrorNote>
+      <ul className="max-h-96 divide-y divide-line overflow-y-auto rounded-xl bg-panel px-4">
+        {data?.map((m) => (
+          <li key={m.id} className="flex items-center gap-3 py-3">
+            <span className={m.available ? "" : "text-muted line-through"}>
+              {m.name}
+              <span className="block text-sm text-muted">
+                {rupees(m.price)}, {m.target_min} min
+              </span>
+            </span>
+            <Button
+              className="ml-auto shrink-0"
+              disabled={busy}
+              onClick={() => run(async () => (await api("PATCH", `/menu/${m.id}`, { available: !m.available }), refresh()))}
+            >
+              {m.available ? "Mark sold out" : "Put back"}
             </Button>
           </li>
         ))}

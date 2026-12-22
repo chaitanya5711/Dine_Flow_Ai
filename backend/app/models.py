@@ -2,7 +2,7 @@
 import secrets
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, String, TypeDecorator
+from sqlalchemy import JSON, DateTime, ForeignKey, String, TypeDecorator
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -113,3 +113,59 @@ class Camera(Base):
     __tablename__ = "cameras"
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
     last_seen: Mapped[datetime] = mapped_column(default=now)
+
+
+class MenuItem(Base):
+    __tablename__ = "menu"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(60), unique=True)
+    category: Mapped[str] = mapped_column(String(30))
+    price: Mapped[int]  # in paise, so money never touches floating point
+    veg: Mapped[bool]
+    target_min: Mapped[int]  # promised minutes from confirmation to the table
+    available: Mapped[bool] = mapped_column(default=True)
+    pairs_with: Mapped[list] = mapped_column(JSON, default=list)  # names of other items
+
+
+class Order(Base):
+    __tablename__ = "orders"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Made by the guest's phone, so a repeated tap or retry is not a second order
+    client_key: Mapped[str] = mapped_column(String(64), unique=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("sessions.id"), index=True)
+    # placed | confirmed | rejected
+    status: Mapped[str] = mapped_column(String(10), default="placed", index=True)
+    alert_id: Mapped[int | None] = mapped_column(ForeignKey("alerts.id"))
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    confirmed_at: Mapped[datetime | None]
+
+
+class OrderItem(Base):
+    """One dish line. Name and price are copied so later menu edits change no bill."""
+
+    __tablename__ = "order_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), index=True)
+    menu_id: Mapped[int] = mapped_column(ForeignKey("menu.id"))
+    name: Mapped[str] = mapped_column(String(60))
+    price: Mapped[int]
+    qty: Mapped[int]
+    note: Mapped[str] = mapped_column(String(120), default="")
+    target_min: Mapped[int]
+    # placed | queued | preparing | ready | delivered | cancelled
+    status: Mapped[str] = mapped_column(String(10), default="placed", index=True)
+    due_at: Mapped[datetime | None]
+    revised_due_at: Mapped[datetime | None]
+    delivered_at: Mapped[datetime | None]
+    alert_id: Mapped[int | None] = mapped_column(ForeignKey("alerts.id"))
+
+
+class Bill(Base):
+    """Created when a discount is given or the bill is paid. Totals freeze on payment."""
+
+    __tablename__ = "bills"
+    session_id: Mapped[int] = mapped_column(ForeignKey("sessions.id"), primary_key=True)
+    discount_percent: Mapped[int] = mapped_column(default=0)
+    method: Mapped[str | None] = mapped_column(String(10))  # cash | card | upi
+    total: Mapped[int | None]
+    paid_at: Mapped[datetime | None]

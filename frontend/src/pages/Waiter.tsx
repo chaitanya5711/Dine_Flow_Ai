@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, useLive, type ServiceAlert, type Snapshot } from "../api";
-import { ALERT_NAME, Button, ErrorNote, Floor, StaffShell, elapsed, useAction } from "../ui";
+import { ALERT_NAME, Button, ErrorNote, Floor, StaffShell, due, elapsed, useAction } from "../ui";
 
 const KEY = "dineflow-waiter";
 
@@ -65,6 +65,7 @@ export default function Waiter() {
           {mine.map((a) => (
             <AlertCard key={a.id} alert={a} data={data} />
           ))}
+          <ReadyDishes data={data} section={me.section} />
           {others.length > 0 && (
             <>
               <h2 className="pt-5 text-lg font-bold">Waiting on others</h2>
@@ -83,10 +84,41 @@ export default function Waiter() {
   );
 }
 
+function ReadyDishes({ data, section }: { data: Snapshot; section: string }) {
+  const { busy, error, run } = useAction();
+  const tables = new Set(data.tables.filter((t) => t.section === section).map((t) => t.label));
+  const ready = data.dishes.filter((d) => d.status === "ready" && tables.has(d.table));
+  if (!ready.length) return null;
+  return (
+    <>
+      <h2 className="pt-5 text-lg font-bold">Ready to serve</h2>
+      <ErrorNote>{error}</ErrorNote>
+      {ready.map((d) => (
+        <div key={d.id} className="flex items-center gap-3 rounded-xl bg-panel p-4">
+          <span className="text-lg font-bold">{d.table}</span>
+          <span className="min-w-0">
+            {d.qty} × {d.name}
+          </span>
+          <Button
+            look="primary"
+            className="ml-auto"
+            disabled={busy}
+            onClick={() => run(() => api("POST", `/dishes/${d.id}/delivered`))}
+          >
+            Delivered
+          </Button>
+        </div>
+      ))}
+    </>
+  );
+}
+
 export function AlertCard({ alert: a, data }: { alert: ServiceAlert; data: Snapshot }) {
   const { busy, error, run } = useAction();
   const act = (action: string) => run(() => api("POST", `/alerts/${a.id}/${action}`));
+  const decide = (order: number, action: string) => run(() => api("POST", `/orders/${order}/${action}`));
   const waiter = data.waiters.find((w) => w.id === a.waiter_id);
+  const dishes = data.dishes.filter((d) => d.alert_id === a.id);
   const urgent = a.priority === "high" && a.status === "open";
   return (
     <article className={`space-y-3 rounded-xl border bg-panel p-4 ${urgent ? "border-coral" : "border-transparent"}`}>
@@ -96,16 +128,60 @@ export function AlertCard({ alert: a, data }: { alert: ServiceAlert; data: Snaps
         <span className="ml-auto text-sm tabular-nums text-muted">{elapsed(a.created_at, data.server_time)}</span>
       </div>
       <p className="text-sm text-muted">
-        {a.source === "camera" ? "Seen by the camera, please check." : "Sent from the table's phone page."}{" "}
+        {{ camera: "Seen by the camera, please check.", customer: "Sent from the table's phone page.", system: "" }[a.source]}{" "}
         {waiter ? `With ${waiter.name}.` : "No waiter available."}
-        {a.escalation > 0 && a.status === "open" && (
+        {a.escalation > 0 && (a.status === "open" || a.kind === "order_delay") && (
           <span className="font-semibold text-coral">
-            {a.escalation === 2 ? " Escalated to the manager." : " Passed to a backup waiter."}
+            {a.escalation === 2
+              ? " Escalated to the manager."
+              : a.kind === "order_delay"
+                ? " Second reminder."
+                : " Passed to a backup waiter."}
           </span>
         )}
       </p>
+      {dishes.length > 0 && (
+        <ul className="space-y-1">
+          {dishes.map((d) => (
+            <li key={d.id}>
+              {d.qty} × {d.name}
+              {d.note && <span className="text-sm text-amber"> ({d.note})</span>}
+              {a.kind === "order_delay" && d.due_at && (
+                <span className="block text-sm text-coral">
+                  {due(d.due_at, data.server_time)}.{" "}
+                  {d.revised_due_at ? `Kitchen says ${due(d.revised_due_at, data.server_time)}.` : "Check with the kitchen, then tell the guests."}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="flex flex-wrap gap-2">
-        {a.status === "open" ? (
+        {a.kind === "new_order" && dishes[0] ? (
+          <>
+            <Button look="primary" disabled={busy} onClick={() => decide(dishes[0].order_id, "confirm")}>
+              Send to kitchen
+            </Button>
+            <Button disabled={busy} onClick={() => decide(dishes[0].order_id, "reject")}>
+              Reject
+            </Button>
+          </>
+        ) : a.kind === "order_delay" && dishes[0] ? (
+          <>
+            {a.status === "open" && (
+              <Button look="primary" disabled={busy} onClick={() => act("acknowledge")}>
+                Acknowledge
+              </Button>
+            )}
+            <Button
+              look={a.status === "open" ? "plain" : "primary"}
+              disabled={busy}
+              onClick={() => run(() => api("POST", `/dishes/${dishes[0].id}/delivered`))}
+            >
+              Delivered
+            </Button>
+          </>
+        ) : a.status === "open" ? (
           <Button look="primary" disabled={busy} onClick={() => act("acknowledge")}>
             Acknowledge
           </Button>

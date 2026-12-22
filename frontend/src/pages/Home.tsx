@@ -3,8 +3,9 @@ import { Link } from "react-router-dom";
 const SCREENS = [
   ["/queue", "Join the queue", "Guests see their place, a wait range and when the table is ready."],
   ["/waiter", "Waiter", "Service requests for your section and the tables you look after."],
+  ["/kitchen", "Kitchen", "Every confirmed dish with its own deadline, most urgent first."],
   ["/manager", "Manager", "The whole floor, the queue, escalations and today's numbers."],
-  ["/qr", "Table QR codes", "Print one per table so guests can call for help from their phone."],
+  ["/qr", "Table QR codes", "Print one per table so guests can order and call for help from their phone."],
 ];
 
 export default function Home() {
